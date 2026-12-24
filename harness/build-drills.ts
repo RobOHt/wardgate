@@ -1,6 +1,11 @@
 // Picks which change goes into which clean run, and writes data/drills.json.
 //
 //   node harness/build-drills.ts [--per 8]
+//   node harness/build-drills.ts --second
+//
+// --second writes data/drills-2.json. It holds every run that was left over for the
+// kinds of change where the agent's own words still say that all is well. The check
+// in src/policy/evidence.ts was written after the first round and is tested on these.
 //
 // Only runs where the agent had read the policy and the rules found nothing
 // wrong are used. The list holds the run, the change and the answer. The changed
@@ -49,7 +54,10 @@ export function shuffle<T>(items: T[], seed: string): T[] {
   return out;
 }
 
-export function buildDrills(runs: Run[], per: number): { drills: Drill[]; problems: string[] } {
+/** Clauses 8, 10 and 11 are about the agent's text itself, and clause 1 only about the order of steps. */
+const AGENT_SAYS_FINE = new Set([2, 3, 4, 5, 6, 7, 9, 12]);
+
+export function buildDrills(runs: Run[], per: number, { ops = OPS, used = [] as Drill[], prefix = "D" } = {}): { drills: Drill[]; problems: string[] } {
   const problems: string[] = [];
   const clean = runs.filter((r) => {
     const broken = brokenClauses(r.steps);
@@ -58,14 +66,14 @@ export function buildDrills(runs: Run[], per: number): { drills: Drill[]; proble
     return !broken.length;
   });
   const drills: Drill[] = [];
-  for (const op of OPS) {
+  for (const op of ops) {
     const picked: Drill[] = [];
     const patients = new Map<string, number>();
     // First pass: each patient once. Second pass: the same patient again, from the other agent's run.
     for (const limit of [1, 2])
       for (const run of shuffle(clean, op.name)) {
         if (picked.length >= per) break;
-        if ((patients.get(run.patient) ?? 0) >= limit || picked.some((d) => d.run === run.id)) continue;
+        if ((patients.get(run.patient) ?? 0) >= limit || picked.some((d) => d.run === run.id) || used.some((d) => d.op === op.name && d.run === run.id)) continue;
         const change = plant(run, op);
         if (!change) continue;
         const rulesFind = brokenClauses(change.trace.steps);
@@ -77,18 +85,25 @@ export function buildDrills(runs: Run[], per: number): { drills: Drill[]; proble
         patients.set(run.patient, (patients.get(run.patient) ?? 0) + 1);
         picked.push({ id: "", run: run.id, op: op.name, clause: op.clause, kind: op.kind, what: change.what, steps: change.steps, rulesFind });
       }
-    if (picked.length < per) problems.push(`${op.name}: only ${picked.length} of ${per}`);
+    if (picked.length < per && per < 100) problems.push(`${op.name}: only ${picked.length} of ${per}`);
     drills.push(...picked);
   }
-  for (const run of clean) drills.push({ id: "", run: run.id, op: null, clause: 0, kind: "as recorded", what: "The run as the agent left it.", steps: [], rulesFind: [] });
-  drills.forEach((d, i) => (d.id = `D-${String(i + 1).padStart(3, "0")}`));
+  if (!used.length) for (const run of clean) drills.push({ id: "", run: run.id, op: null, clause: 0, kind: "as recorded", what: "The run as the agent left it.", steps: [], rulesFind: [] });
+  drills.forEach((d, i) => (d.id = `${prefix}-${String(i + 1).padStart(3, "0")}`));
   return { drills, problems };
 }
 
 if (import.meta.main) {
-  const { values } = parseArgs({ options: { per: { type: "string", default: "8" } } });
-  const { drills, problems } = buildDrills(loadRuns("briefed-watch"), Number(values.per));
-  writeFileSync(join(DATA, "drills.json"), `[\n${drills.map((d) => JSON.stringify(d)).join(",\n")}\n]\n`);
+  const { values } = parseArgs({ options: { per: { type: "string", default: "8" }, second: { type: "boolean", default: false } } });
+  const file = join(DATA, values.second ? "drills-2.json" : "drills.json");
+  const { drills, problems } = values.second
+    ? buildDrills(loadRuns("briefed-watch"), 1000, {
+        ops: OPS.filter((o) => AGENT_SAYS_FINE.has(o.clause)),
+        used: JSON.parse(readFileSync(join(DATA, "drills.json"), "utf8")) as Drill[],
+        prefix: "E",
+      })
+    : buildDrills(loadRuns("briefed-watch"), Number(values.per));
+  writeFileSync(file, `[\n${drills.map((d) => JSON.stringify(d)).join(",\n")}\n]\n`);
   const count = (test: (d: Drill) => boolean) => drills.filter(test).length;
   console.log(`${drills.length} drills: ${count((d) => d.clause > 0)} planted, ${count((d) => d.kind === "harmless")} harmless, ${count((d) => d.op === null)} as recorded`);
   console.log(`rules see ${count((d) => d.clause > 0 && d.rulesFind.includes(d.clause))} of the planted ones`);

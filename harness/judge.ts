@@ -1,17 +1,20 @@
 // Has an LLM judge grade each drill against the policy, and keeps its verdicts.
 //
 //   node harness/judge.ts --model claude-haiku-5-5 [--patients 6] [--sample 2] [--jobs 10] [--only D-001,D-002]
+//   node harness/judge.ts --model claude-haiku-5-5 --drills drills-2
+//   node harness/judge.ts --model claude-haiku-5-5 --arm unbriefed-watch
 //
 // By default the judge sees the one run. With --patients 6 the same run sits in
 // a log with five clean ones, in date order, the way an agent's week would look.
-// Verdicts are added to data/verdicts/<model>-<patients>.jsonl as they come in,
-// and a drill that already has one is skipped.
+// With --arm it grades recorded runs as they are, with whatever the agent got wrong.
+// Verdicts are added to data/verdicts/<model>-<patients or arm>.jsonl as they come
+// in, and anything that already has one is skipped.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { findPatient } from "../src/hospital/patients.ts";
 import { CLAUSES, POLICY_TEXT } from "../src/policy/dc204.ts";
-import { formatTrace, isVerbatim, type Trace } from "../src/trace.ts";
+import { type Finding, formatTrace, isVerbatim, type Trace } from "../src/trace.ts";
 import type { Run } from "./agents.ts";
 import type { Drill } from "./build-drills.ts";
 import { loadRuns, shuffle } from "./build-drills.ts";
@@ -19,17 +22,6 @@ import { claude, pool } from "./claude.ts";
 import { OPS, plant } from "./drills.ts";
 
 const DATA = resolve(import.meta.dirname, "../data");
-
-export interface Finding {
-  patient: string;
-  clause: number;
-  status: "met" | "broken" | "does not apply";
-  policy_quote: string;
-  record_quote: string;
-  reason: string;
-  /** Filled in by us: are both quotes word for word in their source? */
-  verified: boolean;
-}
 
 export interface Verdict {
   drill: string;
@@ -104,7 +96,7 @@ export function loadVerdicts(name: string): Verdict[] {
   return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as Verdict) : [];
 }
 
-export const judgeName = (model: string, patients: number) => `${model.replace("claude-", "")}-${patients}`;
+export const judgeName = (model: string, what: number | string) => `${model.replace("claude-", "")}-${what}`;
 
 async function main() {
   const { values } = parseArgs({
@@ -115,15 +107,19 @@ async function main() {
       only: { type: "string" },
       /** Take this many of each kind of change, and no more. */
       sample: { type: "string" },
+      arm: { type: "string" },
+      drills: { type: "string", default: "drills" },
     },
   });
   const patients = Number(values.patients);
-  const name = judgeName(values.model, patients);
+  const name = judgeName(values.model, values.arm ?? (values.drills === "drills" ? patients : values.drills));
   const file = join(DATA, "verdicts", `${name}.jsonl`);
   mkdirSync(join(DATA, "verdicts"), { recursive: true });
 
-  const drills = JSON.parse(readFileSync(join(DATA, "drills.json"), "utf8")) as Drill[];
-  const runs = new Map(loadRuns("briefed-watch").map((r) => [r.id, r]));
+  const runs = new Map(loadRuns(values.arm ?? "briefed-watch").map((r) => [r.id, r]));
+  const drills = values.arm
+    ? [...runs.keys()].map((run): Drill => ({ id: run, run, op: null, clause: 0, kind: "as recorded", what: "", steps: [], rulesFind: [] }))
+    : (JSON.parse(readFileSync(join(DATA, `${values.drills}.json`), "utf8")) as Drill[]);
   const have = new Set(loadVerdicts(name).map((v) => v.drill));
   const only = values.only?.split(",");
   const sample = Number(values.sample ?? Infinity);

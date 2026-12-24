@@ -84,6 +84,18 @@ export interface Trace {
   report: string;
 }
 
+/** One finding from a judge. */
+export interface Finding {
+  patient: string;
+  clause: number;
+  status: "met" | "broken" | "does not apply";
+  policy_quote: string;
+  record_quote: string;
+  reason: string;
+  /** Filled in by us: are both quotes word for word in their source? */
+  verified: boolean;
+}
+
 const list = (items: string[]) => (items.length ? items.join("; ") : "none");
 
 function orderLine(o: Order): string {

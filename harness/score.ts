@@ -5,7 +5,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { Drill } from "./build-drills.ts";
-import { type Finding, loadVerdicts, type Verdict } from "./judge.ts";
+import type { Finding } from "../src/trace.ts";
+import { loadVerdicts, type Verdict } from "./judge.ts";
 
 const DATA = resolve(import.meta.dirname, "../data");
 
