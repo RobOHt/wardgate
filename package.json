@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "How often does an LLM judge miss a broken hospital policy when every quote it gives is real? A mock hospital, an MCP gateway, recorded agent runs and planted violations.",
+  "description": "An MCP gateway in front of a mock hospital, recorded runs of real Claude agents, and what plain rules and LLM judges find in them, all against one written policy.",
   "scripts": {
     "dev": "vite --port 5199",
     "build": "tsc --noEmit && node harness/publish.ts && vite build",

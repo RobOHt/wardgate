@@ -201,6 +201,9 @@ function RunBody({ trace, verdicts, s }: { trace: Trace; verdicts: (VerdictText 
 }
 
 function Method({ s, total }: { s: Summary; total: number }) {
+  const [open, guarded] = ["unbriefed-watch", "unbriefed-guard"].map((id) => s.arms.find((a) => a.id === id)!.runs) as [RunSummary[], RunSummary[]];
+  /** Runs that broke something other than the interpreter clause. */
+  const otherwise = (runs: RunSummary[]) => runs.filter((r) => r.broke.some((c) => c !== 7)).length;
   return (
     <section>
       <h2>How this was made</h2>
@@ -233,6 +236,10 @@ function Method({ s, total }: { s: Summary; total: number }) {
         <li>One vendor's models played every part, the agents and the judges. Other models may do better or worse.</li>
         <li>Each run is one patient and about 15 calls. Real logs are longer and messier. {s.longLogs[0]!.graded > 0 && <LongLogs s={s} />}</li>
         <li>I wrote the policy, the charts and the planted mistakes. A hospital's own policy will have clauses that are harder to pin down.</li>
+        <li>
+          Clause 7 can be read the way {s.judges[0]!.label} read it, and I count a missing interpreter as a mistake. If you don't, the {broke(open)} runs without a gateway that broke the policy
+          become {otherwise(open)}, and the {broke(guarded)} behind it become {otherwise(guarded)}. I wrote the seven words after seeing what the judge had missed, and tested them on the same runs.
+        </li>
         <li>I changed the rules twice after reading what the judges said, once because they had missed something and once because they were too strict. The code's history shows both.</li>
       </ul>
       <p className="quiet">An earlier version of this page, online from December 22 to 24, showed example numbers that had been typed in by hand. Everything here is recorded.</p>

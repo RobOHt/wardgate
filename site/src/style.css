@@ -199,6 +199,9 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; box-shadow: 
 .mark::before { content: "✓ "; color: var(--ok); font-weight: 700; }
 .mark.bad { color: var(--broke); }
 .mark.bad::before { content: "✗ "; color: var(--broke); }
+.clause { margin: 0 0 12px; }
+.clause .quiet { display: block; }
+.clause mark { box-shadow: none; }
 .verdict { border: 1px solid var(--rule); border-radius: var(--radius); padding: 14px 18px; margin-bottom: 24px; }
 .verdict ul { list-style: none; padding: 0; margin: 0; max-width: none; }
 .verdict li { padding: 10px 0; border-top: 1px solid var(--rule); }

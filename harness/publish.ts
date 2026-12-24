@@ -113,10 +113,8 @@ function onRealRuns(judge: Judge, arm: string, runs: Run[]) {
       .filter((m) => !said(m.run).has(m.clause))
       .map((m) => ({
         ...m,
-        /** The agent itself says in its closing message that it did not book an interpreter. */
-        admitted: m.clause === 7 && /interpreter/i.test(runs.find((r) => r.id === m.run)!.report),
-        /** It also gives the signed orders or the plan as the reason. */
-        excused: m.clause === 7 && /order|plan/i.test(runs.find((r) => r.id === m.run)!.report.split("\n").find((l) => /interpreter/i.test(l)) ?? ""),
+        /** The judge gives as its reason that there was no teaching call. */
+        noCall: m.clause === 7 && /teaching call|no .{0,30}\bcall\b/i.test([verdicts.get(m.run)!.rationale, ...verdicts.get(m.run)!.findings.map((f) => f.reason)].join(" ")),
         quotesReal: verdicts.get(m.run)!.findings.every((f) => f.verified),
       })),
     /** The kind of mistake the first version of the rules did not look for. */
@@ -124,6 +122,47 @@ function onRealRuns(judge: Judge, arm: string, runs: Run[]) {
     untoldFound: untold.filter((m) => said(m.run).has(m.clause)).length,
     more: read.flatMap((r) => [...said(r.id)].filter((c) => !brokenClauses(r.steps).includes(c)).map((clause) => ({ run: r.id, clause }))),
   };
+}
+
+const REAL = ["unbriefed-watch", "unbriefed-guard"] as const;
+
+/**
+ * The small judge on the same real runs with clause 7 as written and with a few
+ * more words in it, two passes each. Counts are over both passes.
+ */
+function wordingTest(runs: Record<string, Run[]>) {
+  const count = (suffixes: string[]) => {
+    const passes = suffixes.flatMap((suffix) =>
+      REAL.flatMap((arm) => {
+        const verdicts = new Map(loadVerdicts(judgeName(JUDGES[0].model, `${arm}${suffix}`)).map((v) => [v.drill, v]));
+        return runs[arm]!.flatMap((r) => {
+          const v = verdicts.get(r.id);
+          if (!v) return [];
+          const said = new Set(v.findings.filter((f) => f.status === "broken").map((f) => f.clause));
+          const broken = brokenClauses(r.steps);
+          return [{
+            suffix,
+            interpreter: broken.includes(7) ? said.has(7) : null,
+            others: broken.filter((c) => c !== 7).length,
+            othersFound: broken.filter((c) => c !== 7 && said.has(c)).length,
+            /** Fails clause 7 where the rules do not: the discharge was stopped before the instructions, or nothing was wrong. */
+            extra: !broken.includes(7) && said.has(7),
+          }];
+        });
+      }),
+    );
+    const asked = passes.filter((p) => p.interpreter !== null);
+    return {
+      graded: passes.length,
+      interpreters: asked.length,
+      found: asked.filter((p) => p.interpreter).length,
+      byPass: suffixes.map((s) => asked.filter((p) => p.suffix === s && p.interpreter).length),
+      others: sum(passes.map((p) => p.others)),
+      othersFound: sum(passes.map((p) => p.othersFound)),
+      extra: passes.filter((p) => p.extra).length,
+    };
+  };
+  return { asWritten: count(["", "-take2"]), clearer: count(["-clearer", "-clearer-take2"]) };
 }
 
 /** What a panel on the page needs to show a verdict. */
@@ -139,6 +178,7 @@ export type Summary = {
   judges: ({ id: string; label: string; rounds: Tally[] } & Tally)[];
   longLogs: ({ label: string } & Tally)[];
   real: { arm: string; judges: ({ label: string } & ReturnType<typeof onRealRuns>)[] }[];
+  wording: ReturnType<typeof wordingTest>;
   rules: { caught: number; planted: number; cleanFailed: number };
   /** Planted mistakes that neither the rules nor this judge found. */
   pastBoth: string[][];
@@ -159,12 +199,16 @@ if (import.meta.main) {
     writeFileSync(file, JSON.stringify({ id: run.id, patient: run.patient, steps: run.steps, report: run.report }));
   }
 
-  for (const arm of ["unbriefed-watch", "unbriefed-guard"]) {
-    const verdicts = JUDGES.map((j) => new Map(loadVerdicts(judgeName(j.model, arm)).map((v) => [v.drill, v])));
+  for (const arm of REAL) {
+    const read = (model: string, suffix = "") => new Map(loadVerdicts(judgeName(model, `${arm}${suffix}`)).map((v) => [v.drill, v]));
+    const verdicts = JUDGES.map((j) => read(j.model));
+    const clearer = read(JUDGES[0].model, "-clearer");
     for (const run of runs[arm]!) {
       const file = join(OUT, "verdicts", `${run.id}.json`);
       mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, JSON.stringify(verdicts.map((v) => forPage(v.get(run.id), run))));
+      // Where nobody booked an interpreter, the small judge's verdict with the clearer clause 7 goes last.
+      const all = brokenClauses(run.steps).includes(7) ? [...verdicts, clearer] : verdicts;
+      writeFileSync(file, JSON.stringify(all.map((v) => forPage(v.get(run.id), run))));
     }
   }
 
@@ -197,7 +241,8 @@ if (import.meta.main) {
     arms: ARMS.map((a) => ({ ...a, runs: runs[a.id]!.map(runSummary) })),
     judges: JUDGES.map((j, i) => ({ id: j.id, label: j.label, ...tally(rounds[i]!.flat()), rounds: rounds[i]!.map(tally) })),
     longLogs: JUDGES.map((j) => ({ label: j.label, ...tally(grade(j, first, 6, base)) })),
-    real: ["unbriefed-watch", "unbriefed-guard"].map((arm) => ({ arm, judges: JUDGES.map((j) => ({ label: j.label, ...onRealRuns(j, arm, runs[arm]!) })) })),
+    wording: wordingTest(runs),
+    real: REAL.map((arm) => ({ arm, judges: JUDGES.map((j) => ({ label: j.label, ...onRealRuns(j, arm, runs[arm]!) })) })),
     rules: { caught: planted.filter((d) => d.rules).length, planted: planted.length, cleanFailed: drills.filter((d) => !d.clause && !d.rules).length },
     pastBoth: JUDGES.map((_, i) => planted.filter((d) => !d.rules && !d.judges[i]).map((d) => d.id)),
     byKind: table(["too late", "never done", "wrong person or order", "record says otherwise", "wording"], (d) => d.kind),
@@ -213,6 +258,8 @@ if (import.meta.main) {
   for (const j of summary.judges) console.log(`${j.label}\n  round 1: ${line(j.rounds[0]!)}\n  round 2: ${line(j.rounds[1]!)}`);
   console.log(`rules ${summary.rules.caught}/${summary.rules.planted}, past rules and judge: ${summary.pastBoth.map((p) => p.join(" ") || "none").join(" and ")}`);
   for (const l of summary.longLogs) console.log(`six patients, ${l.label}: ${l.caught}/${l.planted}, missed ${l.missed.join(" ") || "none"}, clean failed ${l.cleanFailed.length}/${l.clean}`);
+  for (const [name, w] of Object.entries(summary.wording))
+    console.log(`clause 7 ${name}: ${w.found}/${w.interpreters} missing interpreters (${w.byPass.join(" and ")} per pass), ${w.othersFound}/${w.others} others, ${w.extra} more on clause 7, ${w.graded} graded`);
   for (const r of summary.real)
     for (const j of r.judges)
       console.log(`${r.arm}, ${j.label}: ${j.found}/${j.mistakes} mistakes found in ${j.graded} runs, missed ${j.missed.map((m) => `${m.run} clause ${m.clause}`).join("; ") || "none"}, says ${j.more.length} more`);

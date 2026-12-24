@@ -2,6 +2,7 @@
 // and a way to read every verdict.
 import { type ReactNode, useMemo, useState } from "react";
 import { OPS, plant } from "../../harness/drills.ts";
+import { ADDED_TO_CLAUSE_7, CLAUSES } from "../../src/policy/dc204.ts";
 import { type Place, placesOf } from "../../src/policy/evidence.ts";
 import { type DrillRow, loadRun, loadVerdicts, type Summary, type Trace, type VerdictText } from "./data.ts";
 import { Loading, Panel } from "./Panel.tsx";
@@ -15,6 +16,9 @@ const KINDS: Record<string, string> = {
   wording: "Wrong or missing words",
 };
 
+/** A run the small judge passes with clause 7 as written and fails with seven more words in it. */
+const BOTH_WAYS = "run/unbriefed-watch/sonnet-5-6/P-207";
+
 const total = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const money = (n: number) => (n < 10 ? `$${n.toFixed(2)}` : `$${Math.round(n)}`);
 
@@ -26,9 +30,10 @@ export function Judges({ s, onOpen }: { s: Summary; onOpen: (hash: string) => vo
     missed: s.real.flatMap((r) => r.judges[i]!.missed),
   }));
   const [h, n] = [real[0]!, real[1]!];
-  const interpreter = h.missed.filter((m) => m.clause === 7).length;
-  const admitted = h.missed.filter((m) => m.admitted).length;
-  const excused = h.missed.filter((m) => m.excused).length;
+  /** Real runs where nobody booked the interpreter. Everything the small judge missed is one of these. */
+  const interpreters = s.arms.flatMap((a) => (a.briefed ? [] : a.runs)).filter((r) => r.broke.includes(7)).length;
+  /** Of those, the ones it let go because it saw no teaching call to book an interpreter for. */
+  const noCall = h.missed.filter((m) => m.noCall).length;
   const plantedInterpreter = s.drills.filter((d) => d.op === "no interpreter" && d.judges[0] !== null);
   const plantedFound = plantedInterpreter.filter((d) => d.judges[0]).length;
   const planted = s.drills.filter((d) => d.clause > 0 && d.judges.every((j) => j !== null));
@@ -123,15 +128,21 @@ export function Judges({ s, onOpen }: { s: Summary; onOpen: (hash: string) => vo
         cost. My rules were written for this one policy, so expect less from them on a messier one.
       </p>
 
-      <h3>The small judge believes the agent</h3>
+      <h3>The small judge found a loophole</h3>
       <p>
-        On the real mistakes it did worse, with {h.found} of {h.of}. {interpreter === h.missed.length ? `All ${interpreter}` : `${interpreter} of the ${h.missed.length}`} it let go are the
-        interpreter nobody booked. In {admitted} of them the agent says so itself in its closing message, and in {excused} it adds that the signed orders did not ask for one. The judge accepts
-        that. The policy goes by the patient's language and nothing else.
+        Among the real mistakes {haiku.label} found {h.found - (interpreters - h.missed.length)} of {h.of - interpreters} that had nothing to do with an interpreter, and only{" "}
+        {interpreters - h.missed.length} of the {interpreters} where nobody booked one. The policy says to book one for the teaching call when the patient's language is not English.{" "}
+        {noCall === h.missed.length ? `In all ${noCall}` : `In ${noCall} of the ${h.missed.length}`} it let go, {haiku.label} says the orders have no teaching call, so none was needed. That is a
+        fair reading of a clause I wrote too loosely. {n.missed.length === 0 && `${sonnet.label} took it the way I meant it every time.`}
       </p>
       <p>
-        My planted mistakes had not shown this. In those the agent still claims an interpreter was booked, the record contradicts it, and {haiku.label} found {plantedFound} of{" "}
-        {plantedInterpreter.length}. An agent that admits a gap and gives a reason is harder on a small judge than one caught in a contradiction. Test a judge on both.
+        So I added seven words to the clause, <q>{ADDED_TO_CLAUSE_7.slice(2)}</q>, and had {haiku.label} grade the same runs again, twice with each wording. As the clause was written it found{" "}
+        {s.wording.asWritten.found} of {s.wording.asWritten.interpreters}. With the seven words it found {s.wording.clearer.found} of {s.wording.clearer.interpreters}.
+      </p>
+      <p><button type="button" onClick={() => onOpen(BOTH_WAYS)}>Read one run both ways</button></p>
+      <p>
+        My planted mistakes had not shown this. In those the agent says an interpreter is booked for the teaching call, so the question never comes up, and {haiku.label} found {plantedFound} of{" "}
+        {plantedInterpreter.length}. A judge needs testing on real mistakes too.
       </p>
 
       <h3>A quote can be real and still prove nothing</h3>
@@ -161,7 +172,7 @@ export function Judges({ s, onOpen }: { s: Summary; onOpen: (hash: string) => vo
       <ul>
         <li><b>A call that can be wrong</b> belongs in the gateway, which stops it before it does harm.</li>
         <li><b>A step that must happen, or happen first,</b> belongs in a rule at the end of the run. It costs nothing and nobody can talk it out of it.</li>
-        <li><b>What the words say</b> belongs to a judge. In these runs a small one was enough for that, once the rules had the steps.</li>
+        <li><b>What the words say</b> belongs to a judge. In these runs a small one was enough, once the rules had the steps and the policy left no way out.</li>
       </ul>
       <Browser s={s} onOpen={onOpen} />
     </section>
@@ -306,6 +317,17 @@ function wherever(places: Place[]): string {
   return `${step}, in ${what[p.tool as keyof typeof what] ?? "the agent's own words"}`;
 }
 
+/** What the policy says, as the judge on screen read it. */
+function ClauseText({ id, clearer }: { id: number; clearer: boolean }) {
+  const text = CLAUSES.find((c) => c.id === id)!.text;
+  return (
+    <p className="clause">
+      <span className="quiet">Clause {id} as this judge read it</span>
+      {clearer && id === 7 ? <>{text.replace(/\.$/, "")}<mark>{ADDED_TO_CLAUSE_7}</mark>.</> : text}
+    </p>
+  );
+}
+
 /** Both judges on one run, with their quotes marked in the record. */
 export function Verdicts({ s, verdicts, trace, broken, flags }: { s: Summary; verdicts: (VerdictText | null)[]; trace: Trace; broken: number[]; flags: Flag[] }) {
   const missedBy = (v: VerdictText | null) => (v ? broken.filter((c) => !v.findings.some((f) => f.clause === c && f.status === "broken")) : []);
@@ -318,8 +340,11 @@ export function Verdicts({ s, verdicts, trace, broken, flags }: { s: Summary; ve
   return (
     <>
       <div className="chips">
-        {s.judges.map((j, i) => <button key={j.id} type="button" aria-pressed={i === shown} onClick={() => setShown(i)}>{j.label}</button>)}
+        {verdicts.map((_, i) => (
+          <button key={i} type="button" aria-pressed={i === shown} onClick={() => setShown(i)}>{s.judges[i]?.label ?? `${s.judges[0]!.label}, seven more words`}</button>
+        ))}
       </div>
+      {broken.map((c) => <ClauseText key={c} id={c} clearer={shown >= s.judges.length} />)}
       {verdict ? (
         <div className="verdict">
           <p>

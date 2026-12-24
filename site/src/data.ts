@@ -23,4 +23,5 @@ function load<T>(path: string): Promise<T> {
 
 export const loadSummary = () => load<Summary>("summary.json");
 export const loadRun = (id: string) => load<Trace>(`runs/${id}.json`);
+/** One verdict per judge. A run where nobody booked the interpreter has one more, the small judge reading the clearer clause 7. */
 export const loadVerdicts = (drill: string) => load<(VerdictText | null)[]>(`verdicts/${drill}.json`);
