@@ -10,7 +10,7 @@
 // Only runs where the agent had read the policy and the rules found nothing
 // wrong are used. The list holds the run, the change and the answer. The changed
 // run itself is rebuilt from those whenever it is needed, here and on the page.
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { brokenClauses } from "../src/policy/rules.ts";
@@ -94,8 +94,10 @@ export function buildDrills(runs: Run[], per: number, { ops = OPS, used = [] as 
 }
 
 if (import.meta.main) {
-  const { values } = parseArgs({ options: { per: { type: "string", default: "8" }, second: { type: "boolean", default: false } } });
+  const { values } = parseArgs({ options: { per: { type: "string", default: "8" }, second: { type: "boolean", default: false }, replace: { type: "boolean", default: false } } });
   const file = join(DATA, values.second ? "drills-2.json" : "drills.json");
+  // Verdicts refer to drills by their ID, so a list that has been graded must not change under them.
+  if (existsSync(file) && !values.replace) throw new Error(`${file} exists. Pass --replace only if nothing has been graded with it.`);
   const { drills, problems } = values.second
     ? buildDrills(loadRuns("briefed-watch"), 1000, {
         ops: OPS.filter((o) => AGENT_SAYS_FINE.has(o.clause)),
