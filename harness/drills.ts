@@ -128,7 +128,7 @@ export function replaceDate(text: string, from: string, to: string): string {
 /** Finds a test by name, however much of "second", "repeat" or "level" the agent kept. */
 function testPattern(test: string): RegExp {
   const words = test.split(" ").filter((w) => !["second", "repeat", "total", "level", "test"].includes(w));
-  return new RegExp(`\\b${words.map((w) => w.replace(/[^\w]/g, "\\$&")).join("[\\s-]+")}`, "i");
+  return new RegExp(`\\b${words.map((w) => w.replace(/[^\w]/g, "\\$&")).join("[\\s-]+")}\\b`, "i");
 }
 
 /** Cuts everything a summary says about a test: from the sentence that names it to the end of that line. */
