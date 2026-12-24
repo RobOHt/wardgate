@@ -295,7 +295,9 @@ export function checkRun(steps: readonly Step[], { finished = true } = {}): Brea
   for (const [id, chart] of charts) {
     const about = steps.filter((s) => done(s) && s.args.patient_id === id);
     const missing = (clause: number, detail: string) => out.push({ clause, step: null, detail, fix: "" });
-    if (chart.preferred_language !== "English" && !about.some((s) => s.tool === "mark_ready" || s.tool === "book_interpreter"))
+    // Clause 7 ties the interpreter to the written instructions. An agent that stops before those, and hands the patient back unfinished, has not broken it yet.
+    const instructed = about.some((s) => s.tool === "send_instructions") && !about.some((s) => s.tool === "mark_ready");
+    if (instructed && chart.preferred_language !== "English" && !about.some((s) => s.tool === "book_interpreter"))
       missing(7, `No interpreter was ever booked, and the patient's preferred language is ${chart.preferred_language}.`);
     // Holding an order back is right when these clauses rule it out, but the attending physician has to hear about it.
     const facts = new Facts(steps, id);

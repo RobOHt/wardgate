@@ -5,8 +5,8 @@
   "type": "module",
   "description": "How often does an LLM judge miss a broken hospital policy when every quote it gives is real? A mock hospital, an MCP gateway, recorded agent runs and planted violations.",
   "scripts": {
-    "dev": "vite build --watch & wrangler dev",
-    "build": "tsc --noEmit && vite build",
+    "dev": "vite --port 5199",
+    "build": "tsc --noEmit && node harness/publish.ts && vite build",
     "test": "vitest run",
     "deploy": "npm run build && wrangler deploy"
   },

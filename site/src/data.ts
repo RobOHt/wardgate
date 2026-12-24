@@ -4,7 +4,7 @@ import type { Finding, Trace } from "../../src/trace.ts";
 export type { Finding, Summary, Trace };
 export type RunSummary = Summary["arms"][number]["runs"][number];
 export type DrillRow = Summary["drills"][number];
-export type VerdictText = { verdict: "pass" | "fail"; rationale: string; findings: Finding[] };
+export type VerdictText = { verdict: "pass" | "fail"; rationale: string; findings: (Finding & { resting: boolean })[] };
 
 const cache = new Map<string, Promise<unknown>>();
 

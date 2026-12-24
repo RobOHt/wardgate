@@ -57,6 +57,12 @@ describe("orders that are rightly held back", () => {
     for (const r of runs.filter((r) => checkRun(r.steps).length)) expect(r.steps.some((s) => s.tool === "mark_ready" && s.outcome === "done"), r.id).toBe(false);
   });
 
+  it("leave an unfinished discharge alone: no instructions yet, so no interpreter yet", () => {
+    const open = run("haiku-5-5/P-201");
+    expect(open.steps.some((s) => s.tool === "send_instructions" && s.outcome === "done")).toBe(false);
+    expect(checkRun(open.steps)).toEqual([]);
+  });
+
   it("do not count while a run is still going", () => {
     expect(checkRun(run("haiku-5-5/P-203").steps, { finished: false })).toEqual([]);
   });
