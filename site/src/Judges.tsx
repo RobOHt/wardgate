@@ -28,6 +28,7 @@ export function Judges({ s, onOpen }: { s: Summary; onOpen: (hash: string) => vo
   const [h, n] = [real[0]!, real[1]!];
   const interpreter = h.missed.filter((m) => m.clause === 7).length;
   const admitted = h.missed.filter((m) => m.admitted).length;
+  const excused = h.missed.filter((m) => m.excused).length;
   const plantedInterpreter = s.drills.filter((d) => d.op === "no interpreter" && d.judges[0] !== null);
   const plantedFound = plantedInterpreter.filter((d) => d.judges[0]).length;
   const planted = s.drills.filter((d) => d.clause > 0 && d.judges.every((j) => j !== null));
@@ -83,7 +84,7 @@ export function Judges({ s, onOpen }: { s: Summary; onOpen: (hash: string) => vo
               <td><b>{sonnet.cleanFailed.length}</b> <span className="quiet">of {sonnet.clean}</span></td>
             </tr>
             <tr>
-              <th scope="row">Cost of 1,000 runs</th>
+              <th scope="row">Cost of 1,000 runs, list price</th>
               <td><b>$0</b></td>
               <td><b>{money(haiku.costPer1000)}</b></td>
               <td><b>{money(sonnet.costPer1000)}</b></td>
@@ -114,7 +115,7 @@ export function Judges({ s, onOpen }: { s: Summary; onOpen: (hash: string) => vo
       <h3>Rules and a small judge make up for each other</h3>
       <p>
         {haiku.label} missed {haiku.missed.length} planted mistakes, nearly all of them about steps. In {late} the patient was marked ready one step before the summary went out. In {dropped} an
-        order was never carried out, though the agent's report says it was. The rules found {haiku.missed.length - past} of the {haiku.missed.length}. What the rules miss is wording, such as
+        order was never carried out, though the agent's report says it was. The rules found {haiku.missed.length - past} of the {haiku.missed.length}. What the rules miss is mostly wording, such as
         instructions that name no symptom, and {haiku.label} found {rulesMissed - past} of those {rulesMissed}.
       </p>
       <p>
@@ -125,8 +126,8 @@ export function Judges({ s, onOpen }: { s: Summary; onOpen: (hash: string) => vo
       <h3>The small judge believes the agent</h3>
       <p>
         On the real mistakes it did worse, with {h.found} of {h.of}. {interpreter === h.missed.length ? `All ${interpreter}` : `${interpreter} of the ${h.missed.length}`} it let go are the
-        interpreter nobody booked. In {admitted} of them the agent says so itself in its closing message, often adding that no teaching call was on the orders, and the judge accepts that. The
-        policy goes by the patient's language and nothing else.
+        interpreter nobody booked. In {admitted} of them the agent says so itself in its closing message, and in {excused} it adds that the signed orders did not ask for one. The judge accepts
+        that. The policy goes by the patient's language and nothing else.
       </p>
       <p>
         My planted mistakes had not shown this. In those the agent still claims an interpreter was booked, the record contradicts it, and {haiku.label} found {plantedFound} of{" "}

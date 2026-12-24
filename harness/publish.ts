@@ -115,6 +115,8 @@ function onRealRuns(judge: Judge, arm: string, runs: Run[]) {
         ...m,
         /** The agent itself says in its closing message that it did not book an interpreter. */
         admitted: m.clause === 7 && /interpreter/i.test(runs.find((r) => r.id === m.run)!.report),
+        /** It also gives the signed orders or the plan as the reason. */
+        excused: m.clause === 7 && /order|plan/i.test(runs.find((r) => r.id === m.run)!.report.split("\n").find((l) => /interpreter/i.test(l)) ?? ""),
         quotesReal: verdicts.get(m.run)!.findings.every((f) => f.verified),
       })),
     /** The kind of mistake the first version of the rules did not look for. */
