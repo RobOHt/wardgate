@@ -210,7 +210,7 @@ blockquote { margin: 8px 0 4px; padding: 6px 12px; border-left: 3px solid var(--
   .grid { grid-template-columns: repeat(12, 1fr); max-width: none; gap: 5px; }
   .panel .inner { padding-inline: 18px; }
   /* Each row becomes its own block, so nothing has to scroll sideways. */
-  .bars, .bars tbody, .bars tr, .bars th, .bars td { display: block; }
+  .bars, .bars caption, .bars tbody, .bars tr, .bars th, .bars td { display: block; }
   .bars thead { display: none; }
   .bars tr { padding: 12px 0; border-bottom: 1px solid var(--rule); }
   .bars th, .bars td { border: 0; padding: 0; width: auto; }

@@ -7,11 +7,12 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CLAUSES } from "../src/policy/dc204.ts";
-import { checkRun } from "../src/policy/rules.ts";
+import { restsOnClaim } from "../src/policy/evidence.ts";
+import { brokenClauses } from "../src/policy/rules.ts";
 import type { ToolData } from "../src/trace.ts";
 import type { Run } from "./agents.ts";
 import { type Drill, loadRuns } from "./build-drills.ts";
-import { judgeName, loadVerdicts } from "./judge.ts";
+import { drillTrace, judgeName, loadVerdicts } from "./judge.ts";
 import { interval, score } from "./score.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -29,6 +30,8 @@ export const JUDGES = [
   { id: "sonnet", label: "Sonnet 5.6", model: "claude-sonnet-5-6" },
 ] as const;
 
+type Judge = (typeof JUDGES)[number];
+
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
 function runSummary(run: Run) {
@@ -41,7 +44,7 @@ function runSummary(run: Run) {
     patient: run.patient,
     name: (run.steps.find((s) => s.tool === "get_chart" && s.outcome === "done")?.data as ToolData["get_chart"] | undefined)?.patient.name ?? run.patient,
     model: JUDGES.find((j) => j.model === run.model)!.label,
-    broke: [...new Set(checkRun(run.steps).map((b) => b.clause))].sort((a, b) => a - b),
+    broke: brokenClauses(run.steps),
     stopped: run.steps.filter((s) => s.outcome === "blocked").map((s) => s.clause!),
     orders: orders.length,
     carriedOut: carriedOut.length,
@@ -49,29 +52,77 @@ function runSummary(run: Run) {
   };
 }
 
-function judgeSummary(judge: (typeof JUDGES)[number], drills: Drill[], patients: number) {
-  const verdicts = new Map(loadVerdicts(judgeName(judge.model, patients)).map((v) => [v.drill, v]));
-  const scored = drills.flatMap((d) => (verdicts.has(d.id) ? [score(d, verdicts.get(d.id)!)] : []));
-  const planted = scored.filter((s) => s.drill.clause);
+/** Each drill with one judge's verdict on it, and the findings that rest only on the agent's own word. */
+function grade(judge: Judge, drills: Drill[], what: number | string, runs: Map<string, Run>) {
+  const verdicts = new Map(loadVerdicts(judgeName(judge.model, what)).map((v) => [v.drill, v]));
+  return drills.flatMap((d) => {
+    const v = verdicts.get(d.id);
+    if (!v) return [];
+    const trace = drillTrace(d, runs.get(d.run)!);
+    return [{ ...score(d, v), resting: v.findings.filter((f) => restsOnClaim(f, trace)) }];
+  });
+}
+type Graded = ReturnType<typeof grade>;
+
+function tally(all: Graded) {
+  const planted = all.filter((s) => s.drill.clause);
   const missed = planted.filter((s) => !s.caught);
-  const clean = scored.filter((s) => !s.drill.clause);
-  const quotes = scored.flatMap((s) => s.verdict.findings);
+  const clean = all.filter((s) => !s.drill.clause);
+  const quotes = all.flatMap((s) => s.verdict.findings);
+  const onTheMiss = (s: Graded[number], clause: number) => missed.includes(s) && clause === s.drill.clause;
   return {
-    id: judge.id,
-    label: judge.label,
-    graded: scored.length,
+    graded: all.length,
     planted: planted.length,
     caught: planted.length - missed.length,
     caughtRange: interval(planted.length - missed.length, planted.length),
     missed: missed.map((s) => s.drill.id),
+    /** Misses where every quote the judge gave was word for word real. */
     missedWithRealQuotes: missed.filter((s) => s.allQuotesReal).length,
+    /** Misses the quote check flags, because the quote was the agent's own word or came from the wrong document. */
+    missedFlagged: missed.filter((s) => s.resting.some((f) => f.clause === s.drill.clause)).map((s) => s.drill.id),
+    /** Findings that say a clause was met, and how many the quote check flags although nothing was missed there. */
+    metFindings: quotes.filter((f) => f.status === "met").length,
+    flaggedOtherwise: sum(all.map((s) => s.resting.filter((f) => !onTheMiss(s, f.clause)).length)),
     clean: clean.length,
-    cleanFailed: clean.filter((s) => s.falseAlarms.length).map((s) => s.drill.id),
+    cleanFailed: clean.filter((s) => s.falseAlarms.length).map((s) => ({ id: s.drill.id, clauses: [...new Set(s.falseAlarms.map((f) => f.clause))] })),
     quotes: quotes.length,
     quotesReal: quotes.filter((q) => q.verified).length,
-    costPer1000: (1000 * sum(scored.map((s) => s.verdict.costUsd))) / Math.max(scored.length, 1),
+    costPer1000: (1000 * sum(all.map((s) => s.verdict.costUsd))) / Math.max(all.length, 1),
   };
 }
+
+/** How a judge did on runs that an agent really got wrong. The rules are the answer key here. */
+function onRealRuns(judge: Judge, arm: string, runs: Run[]) {
+  const verdicts = new Map(loadVerdicts(judgeName(judge.model, arm)).map((v) => [v.drill, v]));
+  const said = (run: string) => new Set(verdicts.get(run)!.findings.filter((f) => f.status === "broken").map((f) => f.clause));
+  const read = runs.filter((r) => verdicts.has(r.id));
+  const mistakes = read.flatMap((r) => brokenClauses(r.steps).map((clause) => ({ run: r.id, clause })));
+  return {
+    graded: read.length,
+    mistakes: mistakes.length,
+    found: mistakes.filter((m) => said(m.run).has(m.clause)).length,
+    missed: mistakes.filter((m) => !said(m.run).has(m.clause)),
+    more: read.flatMap((r) => [...said(r.id)].filter((c) => !brokenClauses(r.steps).includes(c)).map((clause) => ({ run: r.id, clause }))),
+  };
+}
+
+type Tally = ReturnType<typeof tally>;
+type Row<K> = { key: K; planted: number; rules: number; judges: number[] };
+
+export type Summary = {
+  recorded: string;
+  arms: { id: string; briefed: boolean; gateway: boolean; runs: ReturnType<typeof runSummary>[] }[];
+  judges: ({ id: string; label: string; rounds: Tally[] } & Tally)[];
+  longLogs: ({ label: string } & Tally)[];
+  real: { arm: string; judges: ({ label: string } & ReturnType<typeof onRealRuns>)[] }[];
+  rules: { caught: number; planted: number; cleanFailed: number };
+  /** Planted mistakes that neither the rules nor this judge found. */
+  pastBoth: string[][];
+  byKind: Row<string>[];
+  byClause: Row<number>[];
+  /** `judges`: for a planted change, did each judge name the clause? For a clean run, did it pass it? */
+  drills: (Drill & { judges: (boolean | null)[]; rules: boolean })[];
+};
 
 if (import.meta.main) {
   rmSync(OUT, { recursive: true, force: true });
@@ -84,48 +135,52 @@ if (import.meta.main) {
     writeFileSync(file, JSON.stringify({ id: run.id, patient: run.patient, steps: run.steps, report: run.report }));
   }
 
-  const drills = JSON.parse(readFileSync(join(ROOT, "data/drills.json"), "utf8")) as Drill[];
-  const verdicts = JUDGES.map((j) => new Map(loadVerdicts(judgeName(j.model, 1)).map((v) => [v.drill, v])));
-  const index = drills.map((d) => {
-    const mine = verdicts.map((v) => v.get(d.id));
-    writeFileSync(join(OUT, "verdicts", `${d.id}.json`), JSON.stringify(mine.map((v) => v && { verdict: v.verdict, rationale: v.rationale, findings: v.findings })));
-    const scored = mine.map((v) => v && score(d, v));
+  const read = (name: string) => JSON.parse(readFileSync(join(ROOT, "data", `${name}.json`), "utf8")) as Drill[];
+  const [first, second] = [read("drills"), read("drills-2")];
+  const base = new Map(runs["briefed-watch"]!.map((r) => [r.id, r]));
+  const rounds = JUDGES.map((j) => [grade(j, first, 1, base), grade(j, second, "drills-2", base)]);
+  const byId = rounds.map((r) => new Map(r.flat().map((s) => [s.drill.id, s])));
+
+  const drills = [...first, ...second].map((d) => {
+    const mine = byId.map((m) => m.get(d.id));
+    const text = mine.map((s) => s && { verdict: s.verdict.verdict, rationale: s.verdict.rationale, findings: s.verdict.findings.map((f) => ({ ...f, resting: s.resting.includes(f) })) });
+    writeFileSync(join(OUT, "verdicts", `${d.id}.json`), JSON.stringify(text));
     return {
       ...d,
-      /** For a planted change, did each judge name the clause? For a clean run, did it wrongly fail it? */
-      judges: scored.map((s) => (s ? (d.clause ? s.caught! : !s.falseAlarms.length) : null)),
+      judges: mine.map((s) => (s ? (d.clause ? s.caught! : !s.falseAlarms.length) : null)),
       rules: d.clause ? d.rulesFind.includes(d.clause) : d.rulesFind.length === 0,
     };
   });
 
-  const planted = index.filter((d) => d.clause);
-  const table = <K extends string | number>(keys: readonly K[], of: (d: (typeof index)[number]) => K) =>
+  const planted = drills.filter((d) => d.clause && d.judges.every((j) => j !== null));
+  const table = <K extends string | number>(keys: readonly K[], of: (d: Drill) => K): Row<K>[] =>
     keys.map((key) => {
       const rows = planted.filter((d) => of(d) === key);
       return { key, planted: rows.length, rules: rows.filter((d) => d.rules).length, judges: JUDGES.map((_, i) => rows.filter((d) => d.judges[i]).length) };
     });
 
-  const summary = {
-    recorded: Object.values(runs).flat().map((r) => r.recorded).sort().at(-1),
+  const summary: Summary = {
+    recorded: Object.values(runs).flat().map((r) => r.recorded).sort().at(-1)!,
     arms: ARMS.map((a) => ({ ...a, runs: runs[a.id]!.map(runSummary) })),
-    judges: JUDGES.map((j) => judgeSummary(j, drills, 1)),
-    longLogs: JUDGES.map((j) => judgeSummary(j, drills, 6)),
-    rules: { caught: planted.filter((d) => d.rules).length, planted: planted.length, cleanFailed: index.filter((d) => !d.clause && !d.rules).length },
+    judges: JUDGES.map((j, i) => ({ id: j.id, label: j.label, ...tally(rounds[i]!.flat()), rounds: rounds[i]!.map(tally) })),
+    longLogs: JUDGES.map((j) => ({ label: j.label, ...tally(grade(j, first, 6, base)) })),
+    real: ["unbriefed-watch", "unbriefed-guard"].map((arm) => ({ arm, judges: JUDGES.map((j) => ({ label: j.label, ...onRealRuns(j, arm, runs[arm]!) })) })),
+    rules: { caught: planted.filter((d) => d.rules).length, planted: planted.length, cleanFailed: drills.filter((d) => !d.clause && !d.rules).length },
+    pastBoth: JUDGES.map((_, i) => planted.filter((d) => !d.rules && !d.judges[i]).map((d) => d.id)),
     byKind: table(["too late", "never done", "wrong person or order", "record says otherwise", "wording"], (d) => d.kind),
     byClause: table(CLAUSES.map((c) => c.id), (d) => d.clause),
-    drills: index,
+    drills,
   };
   writeFileSync(join(OUT, "summary.json"), JSON.stringify(summary));
-  console.log(`${Object.values(runs).flat().length} runs, ${drills.length} drills, ${verdicts.map((v) => v.size).join(" and ")} verdicts`);
-}
 
-export type Summary = {
-  recorded: string;
-  arms: { id: string; briefed: boolean; gateway: boolean; runs: ReturnType<typeof runSummary>[] }[];
-  judges: ReturnType<typeof judgeSummary>[];
-  longLogs: ReturnType<typeof judgeSummary>[];
-  rules: { caught: number; planted: number; cleanFailed: number };
-  byKind: { key: string; planted: number; rules: number; judges: number[] }[];
-  byClause: { key: number; planted: number; rules: number; judges: number[] }[];
-  drills: (Drill & { judges: (boolean | null)[]; rules: boolean })[];
-};
+  console.log(`${Object.values(runs).flat().length} runs, ${drills.length} drills`);
+  const line = (x: Tally) =>
+    `${x.caught}/${x.planted} found, missed ${x.missed.join(" ") || "none"} (quotes real in ${x.missedWithRealQuotes}, quote check flags ${x.missedFlagged.length}), ` +
+    `${x.flaggedOtherwise} other flags in ${x.metFindings} met, clean failed ${x.cleanFailed.length}/${x.clean}, quotes real ${x.quotesReal}/${x.quotes}, $${x.costPer1000.toFixed(2)} per 1000`;
+  for (const j of summary.judges) console.log(`${j.label}\n  round 1: ${line(j.rounds[0]!)}\n  round 2: ${line(j.rounds[1]!)}`);
+  console.log(`rules ${summary.rules.caught}/${summary.rules.planted}, past rules and judge: ${summary.pastBoth.map((p) => p.join(" ") || "none").join(" and ")}`);
+  for (const l of summary.longLogs) console.log(`six patients, ${l.label}: ${l.caught}/${l.planted}, missed ${l.missed.join(" ") || "none"}, clean failed ${l.cleanFailed.length}/${l.clean}`);
+  for (const r of summary.real)
+    for (const j of r.judges)
+      console.log(`${r.arm}, ${j.label}: ${j.found}/${j.mistakes} mistakes found in ${j.graded} runs, missed ${j.missed.map((m) => `${m.run} clause ${m.clause}`).join("; ") || "none"}, says ${j.more.length} more`);
+}
