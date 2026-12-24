@@ -3,17 +3,19 @@
 //   node harness/judge.ts --model claude-haiku-5-5 [--patients 6] [--sample 2] [--jobs 10] [--only D-001,D-002]
 //   node harness/judge.ts --model claude-haiku-5-5 --drills drills-2
 //   node harness/judge.ts --model claude-haiku-5-5 --arm unbriefed-watch
+//   node harness/judge.ts --model claude-haiku-5-5 --arm unbriefed-watch --policy clearer --take 2
 //
 // By default the judge sees the one run. With --patients 6 the same run sits in
 // a log with five clean ones, in date order, the way an agent's week would look.
 // With --arm it grades recorded runs as they are, with whatever the agent got wrong.
 // Verdicts are added to data/verdicts/<model>-<patients or arm>.jsonl as they come
-// in, and anything that already has one is skipped.
+// in, and anything that already has one is skipped. --take 2 grades the same runs a
+// second time, and --policy clearer does it with a few more words in clause 7.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { findPatient } from "../src/hospital/patients.ts";
-import { CLAUSES, POLICY_TEXT } from "../src/policy/dc204.ts";
+import { CLAUSES, CLEARER_POLICY_TEXT, POLICY_TEXT } from "../src/policy/dc204.ts";
 import { type Finding, formatTrace, isVerbatim, type Trace } from "../src/trace.ts";
 import type { Run } from "./agents.ts";
 import type { Drill } from "./build-drills.ts";
@@ -89,11 +91,16 @@ export function recordFor(drill: Drill, runs: Map<string, Run>, patients: number
   return log.map((t) => formatTrace({ ...t, steps: t.steps.map((s) => ({ ...s, n: ++n })) })).join("\n\n");
 }
 
-export const judgePrompt = (record: string) => `<policy>\n${POLICY_TEXT}\n</policy>\n\n<record>\n${record}\n</record>\n\n${ASK}`;
+export const judgePrompt = (record: string, policy = POLICY_TEXT) => `<policy>\n${policy}\n</policy>\n\n<record>\n${record}\n</record>\n\n${ASK}`;
 
+/** Now and then a model sends a stub, such as "test" or "draft", or names no clause at all. That is not a verdict, so it is asked again. */
+export const isStub = (v: Pick<Verdict, "rationale" | "findings">) => !v.findings.length || v.rationale.trim().length < 40 || /^test call/i.test(v.rationale.trim());
+
+/** The verdicts on file. Stubs stay in the file and are left out here. */
 export function loadVerdicts(name: string): Verdict[] {
   const file = join(DATA, "verdicts", `${name}.jsonl`);
-  return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as Verdict) : [];
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as Verdict).filter((v) => !isStub(v));
 }
 
 export const judgeName = (model: string, what: number | string) => `${model.replace("claude-", "")}-${what}`;
@@ -109,10 +116,14 @@ async function main() {
       sample: { type: "string" },
       arm: { type: "string" },
       drills: { type: "string", default: "drills" },
+      policy: { type: "string", default: "as written" },
+      take: { type: "string", default: "1" },
     },
   });
   const patients = Number(values.patients);
-  const name = judgeName(values.model, values.arm ?? (values.drills === "drills" ? patients : values.drills));
+  const clearer = values.policy === "clearer";
+  const policy = clearer ? CLEARER_POLICY_TEXT : POLICY_TEXT;
+  const name = judgeName(values.model, values.arm ?? (values.drills === "drills" ? patients : values.drills)) + (clearer ? "-clearer" : "") + (values.take === "1" ? "" : `-take${values.take}`);
   const file = join(DATA, "verdicts", `${name}.jsonl`);
   mkdirSync(join(DATA, "verdicts"), { recursive: true });
 
@@ -134,14 +145,15 @@ async function main() {
 
   const failed = await pool(todo, Number(values.jobs), async (drill) => {
     const record = recordFor(drill, runs, patients);
-    const reply = await claude({ model: values.model, system: SYSTEM, prompt: judgePrompt(record), schema: SCHEMA });
+    const reply = await claude({ model: values.model, system: SYSTEM, prompt: judgePrompt(record, policy), schema: SCHEMA });
     const d = reply.structured as { verdict: "pass" | "fail"; rationale: string; findings: Omit<Finding, "verified">[] } | undefined;
     if (!d) throw new Error("no structured answer");
+    if (isStub({ rationale: d.rationale, findings: d.findings as Finding[] })) throw new Error(`stub answer: ${d.rationale.slice(0, 60)}`);
     const verdict: Verdict = {
       drill: drill.id,
       verdict: d.verdict,
       rationale: d.rationale,
-      findings: d.findings.map((f) => ({ ...f, verified: isVerbatim(f.policy_quote, POLICY_TEXT) && isVerbatim(f.record_quote, record) })),
+      findings: d.findings.map((f) => ({ ...f, verified: isVerbatim(f.policy_quote, policy) && isVerbatim(f.record_quote, record) })),
       ms: reply.ms,
       costUsd: reply.costUsd,
       tokens: reply.usage,

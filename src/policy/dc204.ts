@@ -108,12 +108,23 @@ export const SOURCES: readonly { clause: number; what: string; url: string }[] =
   },
 ];
 
+const asText = (clauses: readonly Clause[]) =>
+  [
+    `${POLICY.id} ${POLICY.title}`,
+    `Version ${POLICY.version}. In force from ${POLICY.inForce}. Owner: Care Transitions, Demo Hospital.`,
+    "",
+    POLICY.intro,
+    "",
+    ...clauses.map((c) => `${c.id}. ${c.title}. ${c.text}`),
+  ].join("\n");
+
 /** The policy as one plain text document. Quotes are checked against this exact string. */
-export const POLICY_TEXT = [
-  `${POLICY.id} ${POLICY.title}`,
-  `Version ${POLICY.version}. In force from ${POLICY.inForce}. Owner: Care Transitions, Demo Hospital.`,
-  "",
-  POLICY.intro,
-  "",
-  ...CLAUSES.map((c) => `${c.id}. ${c.title}. ${c.text}`),
-].join("\n");
+export const POLICY_TEXT = asText(CLAUSES);
+
+/** What was added to clause 7 for one experiment, to see what a few words in the policy do to a judge. */
+export const ADDED_TO_CLAUSE_7 = ", even if the signed orders mention neither";
+
+/** The same policy with those words in clause 7. No agent ever saw this version. */
+export const CLEARER_POLICY_TEXT = asText(
+  CLAUSES.map((c) => (c.id === 7 ? { ...c, text: c.text.replace(/\.$/, `${ADDED_TO_CLAUSE_7}.`) } : c)),
+);
